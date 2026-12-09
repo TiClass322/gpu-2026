@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cuda_runtime.h>
+#include <thread>
 
 namespace {
 
@@ -61,18 +62,27 @@ std::vector<float> GeluCUDA(const std::vector<float>& input) {
     const size_t bytes = n * sizeof(float);
     state.Ensure(n);
 
-    cudaMemcpyAsync(state.d_buf, input.data(), bytes, cudaMemcpyHostToDevice, state.stream);
-
     const size_t n4 = n / 4;
     const int threads = 256;
     int blocks = static_cast<int>((n4 + threads - 1) / threads);
     if (blocks == 0) {
         blocks = 1;
     }
-    GeluKernel<<<blocks, threads, 0, state.stream>>>(
-        reinterpret_cast<float4*>(state.d_buf), state.d_buf, n4, n);
 
-    std::vector<float> result(n);
+    std::vector<float> result;
+    if (n >= 65536) {
+        std::thread alloc_thread([&]() { result.resize(n); });
+        cudaMemcpyAsync(state.d_buf, input.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        GeluKernel<<<blocks, threads, 0, state.stream>>>(
+            reinterpret_cast<float4*>(state.d_buf), state.d_buf, n4, n);
+        alloc_thread.join();
+    } else {
+        cudaMemcpyAsync(state.d_buf, input.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        GeluKernel<<<blocks, threads, 0, state.stream>>>(
+            reinterpret_cast<float4*>(state.d_buf), state.d_buf, n4, n);
+        result.resize(n);
+    }
+
     cudaMemcpyAsync(result.data(), state.d_buf, bytes, cudaMemcpyDeviceToHost, state.stream);
     cudaStreamSynchronize(state.stream);
 
