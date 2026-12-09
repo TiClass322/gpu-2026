@@ -1169,8 +1169,8 @@ std::vector<float> GeluOCL(const std::vector<float>& input, int platform) {
 |3823B1PE2|zorin_danila_artemovich|0.4599|3|
 |3823B1PE4|sinev_timur|0.4601|7|
 |3823B1PE2|shakirova_esenia|0.4606|17|
+|3823B1FI2|chyokotov_alexey|0.4624|4|
 |3823B1PE4|kaur_alexander|TEST FAILED|-|
-|3823B1FI2|chyokotov_alexey|TEST FAILED|-|
 
 # Tasks Done
 ## 3823B1FI1
@@ -1189,13 +1189,13 @@ Passed: 3
 |Group|Name|Passed|Score|
 |-----|----|------|-----|
 |3823B1FI2|ashihmin_daniil|**8/8**|**487**|
-|3823B1FI2|chyokotov_alexey|7/8|413|
+|3823B1FI2|chyokotov_alexey|**8/8**|**471**|
 |3823B1FI2|kruglova_alena|6/8|343|
 |3823B1FI2|rozenberg_alexey|**8/8**|**488**|
 |3823B1FI2|sannikov_ivan|**8/8**|**479**|
 |3823B1FI2|volkov_aleksei|3/8|182|
 
-Passed: 3
+Passed: 4
 
 ## 3823B1FI3
 |Group|Name|Passed|Score|
@@ -1308,7 +1308,7 @@ Passed: 17
 
 Passed: 20
 
-**Total Passed: 80**
+**Total Passed: 81**
 
 ---
 *Maximum Score: 512 (64 per task)*
