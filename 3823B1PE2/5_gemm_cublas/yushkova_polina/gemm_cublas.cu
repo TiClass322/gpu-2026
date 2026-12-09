@@ -4,6 +4,7 @@
 #include <cuda_runtime.h>
 
 #include <cstddef>
+#include <future>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -26,41 +27,90 @@ void CheckCublas(cublasStatus_t status, const char* operation) {
     }
 }
 
+constexpr int kComputeLaneCount = 8;
+constexpr int kStripThreshold = 1024;
+
+struct ComputeLane {
+    cudaStream_t stream = nullptr;
+    cublasHandle_t handle = nullptr;
+
+    void Init() {
+        CheckCuda(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking),
+                  "cudaStreamCreateWithFlags");
+        try {
+            CheckCublas(cublasCreate(&handle), "cublasCreate");
+            CheckCublas(cublasSetStream(handle, stream), "cublasSetStream");
+            CheckCublas(cublasSetPointerMode(handle,
+                                             CUBLAS_POINTER_MODE_HOST),
+                        "cublasSetPointerMode");
+            CheckCublas(cublasSetMathMode(handle,
+                                          CUBLAS_TF32_TENSOR_OP_MATH),
+                        "cublasSetMathMode");
+        } catch (...) {
+            Release();
+            throw;
+        }
+    }
+
+    void Release() noexcept {
+        if (handle != nullptr) {
+            cublasDestroy(handle);
+        }
+        if (stream != nullptr) {
+            cudaStreamDestroy(stream);
+        }
+        handle = nullptr;
+        stream = nullptr;
+    }
+
+    ~ComputeLane() {
+        Release();
+    }
+};
+
 class CublasWorkspace {
 public:
     CublasWorkspace() {
-        CheckCuda(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking),
-                  "cudaStreamCreateWithFlags");
+        CheckCuda(cudaStreamCreateWithFlags(&uploadStream_,
+                                            cudaStreamNonBlocking),
+                  "cudaStreamCreateWithFlags upload");
         try {
-            CheckCublas(cublasCreate(&handle_), "cublasCreate");
-            CheckCublas(cublasSetStream(handle_, stream_), "cublasSetStream");
-        } catch (...) {
-            if (handle_ != nullptr) {
-                cublasDestroy(handle_);
+            CheckCuda(cudaEventCreateWithFlags(&uploadReady_,
+                                               cudaEventDisableTiming),
+                      "cudaEventCreateWithFlags");
+            for (ComputeLane& lane : lanes_) {
+                lane.Init();
             }
-            cudaStreamDestroy(stream_);
+        } catch (...) {
+            for (ComputeLane& lane : lanes_) {
+                lane.Release();
+            }
+            if (uploadReady_ != nullptr) {
+                cudaEventDestroy(uploadReady_);
+            }
+            cudaStreamDestroy(uploadStream_);
             throw;
         }
     }
 
     ~CublasWorkspace() {
-        if (stream_ != nullptr) {
-            cudaStreamSynchronize(stream_);
+        if (uploadStream_ != nullptr) {
+            cudaStreamSynchronize(uploadStream_);
         }
-        if (handle_ != nullptr) {
-            cublasDestroy(handle_);
+        for (ComputeLane& lane : lanes_) {
+            if (lane.stream != nullptr) {
+                cudaStreamSynchronize(lane.stream);
+            }
+            lane.Release();
         }
-        if (deviceA_ != nullptr) {
-            cudaFree(deviceA_);
+        if (uploadReady_ != nullptr) {
+            cudaEventDestroy(uploadReady_);
         }
-        if (deviceB_ != nullptr) {
-            cudaFree(deviceB_);
+        if (uploadStream_ != nullptr) {
+            cudaStreamDestroy(uploadStream_);
         }
-        if (deviceC_ != nullptr) {
-            cudaFree(deviceC_);
-        }
-        if (stream_ != nullptr) {
-            cudaStreamDestroy(stream_);
+        if (deviceMemory_ != nullptr) {
+            cudaFree(deviceMemory_);
         }
     }
 
@@ -73,63 +123,56 @@ public:
         }
 
         const std::size_t bytes = elementCount * sizeof(float);
-        float* newA = nullptr;
-        float* newB = nullptr;
-        float* newC = nullptr;
+        float* newMemory = nullptr;
         try {
-            CheckCuda(cudaMalloc(reinterpret_cast<void**>(&newA), bytes),
-                      "cudaMalloc A");
-            CheckCuda(cudaMalloc(reinterpret_cast<void**>(&newB), bytes),
-                      "cudaMalloc B");
-            CheckCuda(cudaMalloc(reinterpret_cast<void**>(&newC), bytes),
-                      "cudaMalloc C");
-            CheckCuda(cudaStreamSynchronize(stream_), "cudaStreamSynchronize");
+            CheckCuda(cudaMalloc(reinterpret_cast<void**>(&newMemory),
+                                 3 * bytes),
+                      "cudaMalloc combined workspace");
+            CheckCuda(cudaStreamSynchronize(uploadStream_),
+                      "cudaStreamSynchronize");
         } catch (...) {
-            if (newA != nullptr) cudaFree(newA);
-            if (newB != nullptr) cudaFree(newB);
-            if (newC != nullptr) cudaFree(newC);
+            if (newMemory != nullptr) cudaFree(newMemory);
             throw;
         }
 
-        if (deviceA_ != nullptr) cudaFree(deviceA_);
-        if (deviceB_ != nullptr) cudaFree(deviceB_);
-        if (deviceC_ != nullptr) cudaFree(deviceC_);
-        deviceA_ = newA;
-        deviceB_ = newB;
-        deviceC_ = newC;
+        if (deviceMemory_ != nullptr) cudaFree(deviceMemory_);
+        deviceMemory_ = newMemory;
         capacity_ = elementCount;
+    }
+
+    cudaStream_t UploadStream() const {
+        return uploadStream_;
+    }
+
+    cudaEvent_t UploadReady() const {
+        return uploadReady_;
+    }
+
+    ComputeLane& Lane(int index) {
+        return lanes_[index];
     }
 
     std::mutex& Mutex() {
         return mutex_;
     }
 
-    cudaStream_t Stream() const {
-        return stream_;
-    }
-
-    cublasHandle_t Handle() const {
-        return handle_;
-    }
-
     float* A() const {
-        return deviceA_;
+        return deviceMemory_;
     }
 
     float* B() const {
-        return deviceB_;
+        return deviceMemory_ + capacity_;
     }
 
     float* C() const {
-        return deviceC_;
+        return deviceMemory_ + 2 * capacity_;
     }
 
 private:
-    cublasHandle_t handle_ = nullptr;
-    cudaStream_t stream_ = nullptr;
-    float* deviceA_ = nullptr;
-    float* deviceB_ = nullptr;
-    float* deviceC_ = nullptr;
+    cudaStream_t uploadStream_ = nullptr;
+    cudaEvent_t uploadReady_ = nullptr;
+    ComputeLane lanes_[kComputeLaneCount];
+    float* deviceMemory_ = nullptr;
     std::size_t capacity_ = 0;
     std::mutex mutex_;
 };
@@ -162,32 +205,88 @@ std::vector<float> GemmCUBLAS(const std::vector<float>& a,
     workspace.EnsureCapacity(elementCount);
 
     const std::size_t bytes = elementCount * sizeof(float);
-    const cudaStream_t stream = workspace.Stream();
-    try {
-        CheckCuda(cudaMemcpyAsync(workspace.A(), a.data(), bytes,
-                                  cudaMemcpyHostToDevice, stream),
-                  "cudaMemcpyAsync A");
+    std::future<std::vector<float>> resultFuture =
+        std::async(std::launch::async,
+                   [elementCount] { return std::vector<float>(elementCount); });
+
+    if (n >= kStripThreshold) {
+        const int rowsPerLane = n / kComputeLaneCount;
+        const std::size_t stripElements =
+            static_cast<std::size_t>(rowsPerLane) * n;
+        const std::size_t stripBytes = stripElements * sizeof(float);
+
         CheckCuda(cudaMemcpyAsync(workspace.B(), b.data(), bytes,
-                                  cudaMemcpyHostToDevice, stream),
+                                  cudaMemcpyHostToDevice,
+                                  workspace.UploadStream()),
                   "cudaMemcpyAsync B");
+        CheckCuda(cudaEventRecord(workspace.UploadReady(),
+                                  workspace.UploadStream()),
+                  "cudaEventRecord B");
 
-        const float alpha = 1.0f;
-        const float beta = 0.0f;
-        CheckCublas(cublasSgemm(
-                        workspace.Handle(), CUBLAS_OP_N, CUBLAS_OP_N,
-                        n, n, n, &alpha,
-                        workspace.B(), n, workspace.A(), n,
-                        &beta, workspace.C(), n),
-                    "cublasSgemm");
+        for (int laneIndex = 0; laneIndex < kComputeLaneCount; ++laneIndex) {
+            const std::size_t offset =
+                static_cast<std::size_t>(laneIndex) * stripElements;
+            ComputeLane& lane = workspace.Lane(laneIndex);
+            CheckCuda(cudaMemcpyAsync(workspace.A() + offset,
+                                      a.data() + offset, stripBytes,
+                                      cudaMemcpyHostToDevice, lane.stream),
+                      "cudaMemcpyAsync A strip");
+            CheckCuda(cudaStreamWaitEvent(lane.stream,
+                                          workspace.UploadReady(), 0),
+                      "cudaStreamWaitEvent");
 
-        CheckCuda(cudaMemcpyAsync(c.data(), workspace.C(), bytes,
-                                  cudaMemcpyDeviceToHost, stream),
-                  "cudaMemcpyAsync C");
-        CheckCuda(cudaStreamSynchronize(stream), "cudaStreamSynchronize");
-    } catch (...) {
-        cudaStreamSynchronize(stream);
-        throw;
+            const float alpha = 1.0f;
+            const float beta = 0.0f;
+            CheckCublas(cublasSgemm(lane.handle,
+                                    CUBLAS_OP_N, CUBLAS_OP_N,
+                                    n, rowsPerLane, n,
+                                    &alpha,
+                                    workspace.B(), n,
+                                    workspace.A() + offset, n,
+                                    &beta,
+                                    workspace.C() + offset, n),
+                        "cublasSgemm strip");
+        }
+
+        c = resultFuture.get();
+        for (int laneIndex = 0; laneIndex < kComputeLaneCount; ++laneIndex) {
+            const std::size_t offset =
+                static_cast<std::size_t>(laneIndex) * stripElements;
+            ComputeLane& lane = workspace.Lane(laneIndex);
+            CheckCuda(cudaMemcpyAsync(c.data() + offset,
+                                      workspace.C() + offset, stripBytes,
+                                      cudaMemcpyDeviceToHost, lane.stream),
+                      "cudaMemcpyAsync C strip");
+        }
+        for (int laneIndex = 0; laneIndex < kComputeLaneCount; ++laneIndex) {
+            ComputeLane& lane = workspace.Lane(laneIndex);
+            CheckCuda(cudaStreamSynchronize(lane.stream),
+                      "cudaStreamSynchronize");
+        }
+        return c;
     }
 
+    ComputeLane& lane = workspace.Lane(0);
+    CheckCuda(cudaMemcpyAsync(workspace.A(), a.data(), bytes,
+                              cudaMemcpyHostToDevice, lane.stream),
+              "cudaMemcpyAsync A");
+    CheckCuda(cudaMemcpyAsync(workspace.B(), b.data(), bytes,
+                              cudaMemcpyHostToDevice, lane.stream),
+              "cudaMemcpyAsync B");
+
+    const float alpha = 1.0f;
+    const float beta = 0.0f;
+    CheckCublas(cublasSgemm(lane.handle, CUBLAS_OP_N, CUBLAS_OP_N,
+                            n, n, n, &alpha,
+                            workspace.B(), n, workspace.A(), n,
+                            &beta, workspace.C(), n),
+                "cublasSgemm");
+
+    c = resultFuture.get();
+    CheckCuda(cudaMemcpyAsync(c.data(), workspace.C(), bytes,
+                              cudaMemcpyDeviceToHost, lane.stream),
+              "cudaMemcpyAsync C");
+    CheckCuda(cudaStreamSynchronize(lane.stream),
+              "cudaStreamSynchronize");
     return c;
 }
