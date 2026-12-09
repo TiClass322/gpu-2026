@@ -730,6 +730,7 @@ std::vector<float> GeluOCL(const std::vector<float>& input, int platform) {
 |3823B1PE2|viderman_aleksandra|0.0386|5|
 |3823B1PE4|karpich_ivan|0.0395|11|
 |3823B1FI2|volkov_aleksei|0.0395|6|
+|3823B1PE1|gaivoronskiy_maxim|0.0398|19|
 |3823B1PE2|kolotukhin_alexander|0.0399|11|
 |3823B1PE4|remizov_kirill|0.0415|2|
 |3823B1PE4|dilshodov_adkham|0.0417|1|
@@ -1223,27 +1224,27 @@ Passed: 1
 ## 3823B1PE1
 |Group|Name|Passed|Score|
 |-----|----|------|-----|
-|3823B1PE1|chernov_timur|**8/8**|**309**|
-|3823B1PE1|gaivoronskiy_maxim|3/8|122|
-|3823B1PE1|golovanov_daniil|**8/8**|**354**|
-|3823B1PE1|ivanova_polina|**8/8**|**378**|
-|3823B1PE1|kondrashova_victoria|**8/8**|**342**|
+|3823B1PE1|chernov_timur|**8/8**|**308**|
+|3823B1PE1|gaivoronskiy_maxim|4/8|166|
+|3823B1PE1|golovanov_daniil|**8/8**|**353**|
+|3823B1PE1|ivanova_polina|**8/8**|**377**|
+|3823B1PE1|kondrashova_victoria|**8/8**|**341**|
 |3823B1PE1|lazareva_ann|**8/8**|**337**|
 |3823B1PE1|makoveeva_sofia|3/8|149|
-|3823B1PE1|melnik_ivan|**8/8**|**374**|
+|3823B1PE1|melnik_ivan|**8/8**|**373**|
 |3823B1PE1|morozov_nikita|1/8|46|
-|3823B1PE1|nalitov_denis|**8/8**|**314**|
-|3823B1PE1|otcheskov_semyon|**8/8**|**443**|
-|3823B1PE1|perepelkin_iaroslav|**8/8**|**444**|
-|3823B1PE1|popova_elizaveta|**8/8**|**311**|
-|3823B1PE1|redkina_alina|**8/8**|**444**|
-|3823B1PE1|rusakova_aleksandra|**8/8**|**443**|
-|3823B1PE1|sabirov_saveliy|**8/8**|**365**|
+|3823B1PE1|nalitov_denis|**8/8**|**313**|
+|3823B1PE1|otcheskov_semyon|**8/8**|**442**|
+|3823B1PE1|perepelkin_iaroslav|**8/8**|**443**|
+|3823B1PE1|popova_elizaveta|**8/8**|**310**|
+|3823B1PE1|redkina_alina|**8/8**|**443**|
+|3823B1PE1|rusakova_aleksandra|**8/8**|**442**|
+|3823B1PE1|sabirov_saveliy|**8/8**|**364**|
 |3823B1PE1|shilin_nikita|**8/8**|**423**|
-|3823B1PE1|shkryleva_svetlana|**8/8**|**284**|
-|3823B1PE1|tabalaev_anton|**8/8**|**381**|
-|3823B1PE1|tsibareva_ekaterina|**8/8**|**348**|
-|3823B1PE1|zhurin_ivan|**8/8**|**343**|
+|3823B1PE1|shkryleva_svetlana|**8/8**|**283**|
+|3823B1PE1|tabalaev_anton|**8/8**|**380**|
+|3823B1PE1|tsibareva_ekaterina|**8/8**|**347**|
+|3823B1PE1|zhurin_ivan|**8/8**|**342**|
 
 Passed: 18
 
