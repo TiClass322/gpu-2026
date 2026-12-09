@@ -1137,6 +1137,7 @@ std::vector<float> GeluOCL(const std::vector<float>& input, int platform) {
 |3823B1FI2|ashihmin_daniil|0.2420|3|
 |3823B1PE4|vdovin_artem|0.2427|15|
 |3823B1PE1|melnik_ivan|0.2435|15|
+|3823B1PE1|gaivoronskiy_maxim|0.2438|19|
 |3823B1PE1|otcheskov_semyon|0.2442|3|
 |3823B1PE4|urin_oleg|0.2444|13|
 |3823B1PE4|imanov_sabutay|0.2448|8|
@@ -1227,29 +1228,29 @@ Passed: 1
 ## 3823B1PE1
 |Group|Name|Passed|Score|
 |-----|----|------|-----|
-|3823B1PE1|chernov_timur|**8/8**|**305**|
-|3823B1PE1|gaivoronskiy_maxim|7/8|295|
-|3823B1PE1|golovanov_daniil|**8/8**|**350**|
-|3823B1PE1|ivanova_polina|**8/8**|**375**|
-|3823B1PE1|kondrashova_victoria|**8/8**|**338**|
-|3823B1PE1|lazareva_ann|**8/8**|**334**|
+|3823B1PE1|chernov_timur|**8/8**|**304**|
+|3823B1PE1|gaivoronskiy_maxim|**8/8**|**335**|
+|3823B1PE1|golovanov_daniil|**8/8**|**349**|
+|3823B1PE1|ivanova_polina|**8/8**|**374**|
+|3823B1PE1|kondrashova_victoria|**8/8**|**337**|
+|3823B1PE1|lazareva_ann|**8/8**|**333**|
 |3823B1PE1|makoveeva_sofia|3/8|149|
 |3823B1PE1|melnik_ivan|**8/8**|**370**|
 |3823B1PE1|morozov_nikita|1/8|46|
-|3823B1PE1|nalitov_denis|**8/8**|**311**|
-|3823B1PE1|otcheskov_semyon|**8/8**|**440**|
-|3823B1PE1|perepelkin_iaroslav|**8/8**|**441**|
-|3823B1PE1|popova_elizaveta|**8/8**|**308**|
-|3823B1PE1|redkina_alina|**8/8**|**440**|
+|3823B1PE1|nalitov_denis|**8/8**|**310**|
+|3823B1PE1|otcheskov_semyon|**8/8**|**439**|
+|3823B1PE1|perepelkin_iaroslav|**8/8**|**440**|
+|3823B1PE1|popova_elizaveta|**8/8**|**307**|
+|3823B1PE1|redkina_alina|**8/8**|**439**|
 |3823B1PE1|rusakova_aleksandra|**8/8**|**440**|
 |3823B1PE1|sabirov_saveliy|**8/8**|**363**|
-|3823B1PE1|shilin_nikita|**8/8**|**420**|
+|3823B1PE1|shilin_nikita|**8/8**|**419**|
 |3823B1PE1|shkryleva_svetlana|**8/8**|**280**|
 |3823B1PE1|tabalaev_anton|**8/8**|**378**|
-|3823B1PE1|tsibareva_ekaterina|**8/8**|**344**|
+|3823B1PE1|tsibareva_ekaterina|**8/8**|**343**|
 |3823B1PE1|zhurin_ivan|**8/8**|**339**|
 
-Passed: 18
+Passed: 19
 
 ## 3823B1PE2
 |Group|Name|Passed|Score|
@@ -1329,7 +1330,7 @@ Passed: 17
 
 Passed: 20
 
-**Total Passed: 83**
+**Total Passed: 84**
 
 ---
 *Maximum Score: 512 (64 per task)*
