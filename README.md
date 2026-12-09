@@ -1161,6 +1161,7 @@ std::vector<float> GeluOCL(const std::vector<float>& input, int platform) {
 |3823B1PE3|batkov_filipp|0.2548|7|
 |3823B1PE3|dorogin_vadim|0.2551|17|
 |3823B1PE3|bortsova_angelina|0.2561|2|
+|3823B1FI2|kruglova_alena|0.2567|6|
 |3823B1PE1|shilin_nikita|0.2573|9|
 |3823B1PE2|romanov_rodion|0.2599|10|
 |3823B1FI2|rozenberg_alexey|0.2637|1|
@@ -1202,13 +1203,13 @@ Passed: 3
 |Group|Name|Passed|Score|
 |-----|----|------|-----|
 |3823B1FI2|ashihmin_daniil|**8/8**|**483**|
-|3823B1FI2|chyokotov_alexey|**8/8**|**465**|
-|3823B1FI2|kruglova_alena|7/8|398|
-|3823B1FI2|rozenberg_alexey|**8/8**|**482**|
+|3823B1FI2|chyokotov_alexey|**8/8**|**464**|
+|3823B1FI2|kruglova_alena|**8/8**|**454**|
+|3823B1FI2|rozenberg_alexey|**8/8**|**481**|
 |3823B1FI2|sannikov_ivan|**8/8**|**473**|
 |3823B1FI2|volkov_aleksei|**8/8**|**477**|
 
-Passed: 5
+Passed: 6
 
 ## 3823B1FI3
 |Group|Name|Passed|Score|
@@ -1322,7 +1323,7 @@ Passed: 17
 
 Passed: 20
 
-**Total Passed: 82**
+**Total Passed: 83**
 
 ---
 *Maximum Score: 512 (64 per task)*
