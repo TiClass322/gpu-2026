@@ -3,39 +3,75 @@
 #include <cmath>
 #include <cstddef>
 #include <cuda_runtime.h>
+#include <thread>
 
 namespace {
 
-__global__ void NaiveGemmKernel(const float* __restrict__ a,
-                                const float* __restrict__ b,
-                                float* __restrict__ c,
-                                int n) {
-    const int col = blockIdx.x * 32 + threadIdx.x;
-    const int row0 = (blockIdx.y * 8 + threadIdx.y) * 4;
-    if (col >= n || row0 >= n) {
-        return;
+__global__ void NaiveGemmSmallKernel(const float* __restrict__ a,
+                                     const float* __restrict__ b,
+                                     float* __restrict__ c,
+                                     int n) {
+    const int col = blockIdx.x * 16 + threadIdx.x;
+    const int row = blockIdx.y * 16 + threadIdx.y;
+    if (row < n && col < n) {
+        float acc = 0.0f;
+        for (int k = 0; k < n; ++k) {
+            acc = fmaf(a[row * n + k], b[k * n + col], acc);
+        }
+        c[row * n + col] = acc;
     }
+}
 
-    float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+__global__ void NaiveGemmFastKernel(const float* __restrict__ a,
+                                    const float* __restrict__ b,
+                                    float* __restrict__ c,
+                                    int n) {
+    const int n4 = n >> 2;
+    const int col4 = blockIdx.x * 32 + threadIdx.x;
+    const int row_base = (blockIdx.y * 8 + threadIdx.y) * 8;
 
-    #pragma unroll 4
-    for (int k = 0; k < n; ++k) {
-        const float b_val = b[k * n + col];
+    const float4* a4 = reinterpret_cast<const float4*>(a);
+    const float4* b4 = reinterpret_cast<const float4*>(b);
+    float4* c4 = reinterpret_cast<float4*>(c);
+
+    float acc[8][4] = {};
+
+    for (int k = 0; k < n; k += 4) {
+        const float4 b0 = b4[(k + 0) * n4 + col4];
+        const float4 b1 = b4[(k + 1) * n4 + col4];
+        const float4 b2 = b4[(k + 2) * n4 + col4];
+        const float4 b3 = b4[(k + 3) * n4 + col4];
+        const int k4 = k >> 2;
+
         #pragma unroll
-        for (int r = 0; r < 4; ++r) {
-            const int row = row0 + r;
-            if (row < n) {
-                acc[r] = fmaf(a[row * n + k], b_val, acc[r]);
-            }
+        for (int r = 0; r < 8; ++r) {
+            const float4 av = a4[(row_base + r) * n4 + k4];
+            acc[r][0] = fmaf(av.x, b0.x, acc[r][0]);
+            acc[r][1] = fmaf(av.x, b0.y, acc[r][1]);
+            acc[r][2] = fmaf(av.x, b0.z, acc[r][2]);
+            acc[r][3] = fmaf(av.x, b0.w, acc[r][3]);
+
+            acc[r][0] = fmaf(av.y, b1.x, acc[r][0]);
+            acc[r][1] = fmaf(av.y, b1.y, acc[r][1]);
+            acc[r][2] = fmaf(av.y, b1.z, acc[r][2]);
+            acc[r][3] = fmaf(av.y, b1.w, acc[r][3]);
+
+            acc[r][0] = fmaf(av.z, b2.x, acc[r][0]);
+            acc[r][1] = fmaf(av.z, b2.y, acc[r][1]);
+            acc[r][2] = fmaf(av.z, b2.z, acc[r][2]);
+            acc[r][3] = fmaf(av.z, b2.w, acc[r][3]);
+
+            acc[r][0] = fmaf(av.w, b3.x, acc[r][0]);
+            acc[r][1] = fmaf(av.w, b3.y, acc[r][1]);
+            acc[r][2] = fmaf(av.w, b3.z, acc[r][2]);
+            acc[r][3] = fmaf(av.w, b3.w, acc[r][3]);
         }
     }
 
     #pragma unroll
-    for (int r = 0; r < 4; ++r) {
-        const int row = row0 + r;
-        if (row < n) {
-            c[row * n + col] = acc[r];
-        }
+    for (int r = 0; r < 8; ++r) {
+        c4[(row_base + r) * n4 + col4] =
+            make_float4(acc[r][0], acc[r][1], acc[r][2], acc[r][3]);
     }
 }
 
@@ -77,14 +113,30 @@ std::vector<float> NaiveGemmCUDA(const std::vector<float>& a,
     const size_t bytes = total * sizeof(float);
     state.Ensure(total);
 
-    cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
-    cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+    std::vector<float> result;
+    if (n >= 256) {
+        std::thread alloc_thread([&]() { result.resize(total); });
+        cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        const dim3 block(32, 8);
+        const dim3 grid(n / 128, n / 64);
+        NaiveGemmFastKernel<<<grid, block, 0, state.stream>>>(state.d_a, state.d_b, state.d_c, n);
+        alloc_thread.join();
+    } else {
+        cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        if (n >= 128) {
+            const dim3 block(32, 8);
+            const dim3 grid(n / 128, n / 64);
+            NaiveGemmFastKernel<<<grid, block, 0, state.stream>>>(state.d_a, state.d_b, state.d_c, n);
+        } else {
+            const dim3 block(16, 16);
+            const dim3 grid((n + 15) / 16, (n + 15) / 16);
+            NaiveGemmSmallKernel<<<grid, block, 0, state.stream>>>(state.d_a, state.d_b, state.d_c, n);
+        }
+        result.resize(total);
+    }
 
-    const dim3 block(32, 8);
-    const dim3 grid((n + 31) / 32, (n + 31) / 32);
-    NaiveGemmKernel<<<grid, block, 0, state.stream>>>(state.d_a, state.d_b, state.d_c, n);
-
-    std::vector<float> result(total);
     cudaMemcpyAsync(result.data(), state.d_c, bytes, cudaMemcpyDeviceToHost, state.stream);
     cudaStreamSynchronize(state.stream);
 
