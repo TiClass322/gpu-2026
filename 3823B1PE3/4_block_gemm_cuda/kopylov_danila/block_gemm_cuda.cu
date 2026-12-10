@@ -7,33 +7,35 @@
 
 namespace {
 
+constexpr int SMALL_TILE = 16;
+
 __global__ void BlockGemmSmallKernel(const float* __restrict__ a,
                                      const float* __restrict__ b,
                                      float* __restrict__ c,
                                      int n) {
-    __shared__ float As[16][16];
-    __shared__ float Bs[16][16];
+    __shared__ float As[SMALL_TILE][SMALL_TILE + 1];
+    __shared__ float Bs[SMALL_TILE][SMALL_TILE + 1];
 
     const int tx = threadIdx.x;
     const int ty = threadIdx.y;
-    const int row = blockIdx.y * 16 + ty;
-    const int col = blockIdx.x * 16 + tx;
+    const int row = blockIdx.y * SMALL_TILE + ty;
+    const int col = blockIdx.x * SMALL_TILE + tx;
 
-    float acc = 0.0f;
-    for (int t = 0; t < n; t += 16) {
+    float sum = 0.0f;
+    for (int t = 0; t < n; t += SMALL_TILE) {
         As[ty][tx] = (row < n && t + tx < n) ? a[row * n + t + tx] : 0.0f;
         Bs[ty][tx] = (t + ty < n && col < n) ? b[(t + ty) * n + col] : 0.0f;
         __syncthreads();
 
         #pragma unroll
-        for (int k = 0; k < 16; ++k) {
-            acc = fmaf(As[ty][k], Bs[k][tx], acc);
+        for (int k = 0; k < SMALL_TILE; ++k) {
+            sum = fmaf(As[ty][k], Bs[k][tx], sum);
         }
         __syncthreads();
     }
 
     if (row < n && col < n) {
-        c[row * n + col] = acc;
+        c[row * n + col] = sum;
     }
 }
 
@@ -55,7 +57,9 @@ __global__ void BlockGemmFastKernel(const float* __restrict__ a,
     const int b_row = tid >> 5;
     const int b_col = (tid & 31) << 2;
 
-    float acc[8][8] = {};
+    float acc[8][8] = {{0.0f}};
+    float reg_a[8];
+    float reg_b[8];
 
     for (int k = 0; k < n; k += 8) {
         const float4 a4 = reinterpret_cast<const float4*>(
@@ -73,36 +77,38 @@ __global__ void BlockGemmFastKernel(const float* __restrict__ a,
 
         #pragma unroll
         for (int kk = 0; kk < 8; ++kk) {
-            const float4 ra0 = reinterpret_cast<const float4*>(&As[kk][ty * 8])[0];
-            const float4 ra1 = reinterpret_cast<const float4*>(&As[kk][ty * 8 + 4])[0];
-            const float reg_a[8] = {ra0.x, ra0.y, ra0.z, ra0.w, ra1.x, ra1.y, ra1.z, ra1.w};
-
-            const float4 rb0 = reinterpret_cast<const float4*>(&Bs[kk][tx * 4])[0];
-            const float4 rb1 = reinterpret_cast<const float4*>(&Bs[kk][tx * 4 + 64])[0];
+            #pragma unroll
+            for (int m = 0; m < 8; ++m) {
+                reg_a[m] = As[kk][ty * 8 + m];
+            }
+            const float4 b_lo = reinterpret_cast<const float4*>(&Bs[kk][tx * 4])[0];
+            const float4 b_hi = reinterpret_cast<const float4*>(&Bs[kk][tx * 4 + 64])[0];
+            reg_b[0] = b_lo.x;
+            reg_b[1] = b_lo.y;
+            reg_b[2] = b_lo.z;
+            reg_b[3] = b_lo.w;
+            reg_b[4] = b_hi.x;
+            reg_b[5] = b_hi.y;
+            reg_b[6] = b_hi.z;
+            reg_b[7] = b_hi.w;
 
             #pragma unroll
             for (int m = 0; m < 8; ++m) {
-                const float av = reg_a[m];
-                acc[m][0] = fmaf(av, rb0.x, acc[m][0]);
-                acc[m][1] = fmaf(av, rb0.y, acc[m][1]);
-                acc[m][2] = fmaf(av, rb0.z, acc[m][2]);
-                acc[m][3] = fmaf(av, rb0.w, acc[m][3]);
-                acc[m][4] = fmaf(av, rb1.x, acc[m][4]);
-                acc[m][5] = fmaf(av, rb1.y, acc[m][5]);
-                acc[m][6] = fmaf(av, rb1.z, acc[m][6]);
-                acc[m][7] = fmaf(av, rb1.w, acc[m][7]);
+                #pragma unroll
+                for (int j = 0; j < 8; ++j) {
+                    acc[m][j] = fmaf(reg_a[m], reg_b[j], acc[m][j]);
+                }
             }
         }
-
         __syncthreads();
     }
 
     #pragma unroll
     for (int m = 0; m < 8; ++m) {
-        const int row = block_row + ty * 8 + m;
-        reinterpret_cast<float4*>(&c[row * n + block_col + tx * 4])[0] =
+        const int c_row = block_row + ty * 8 + m;
+        reinterpret_cast<float4*>(&c[c_row * n + block_col + tx * 4])[0] =
             make_float4(acc[m][0], acc[m][1], acc[m][2], acc[m][3]);
-        reinterpret_cast<float4*>(&c[row * n + block_col + tx * 4 + 64])[0] =
+        reinterpret_cast<float4*>(&c[c_row * n + block_col + tx * 4 + 64])[0] =
             make_float4(acc[m][4], acc[m][5], acc[m][6], acc[m][7]);
     }
 }
@@ -146,7 +152,7 @@ std::vector<float> BlockGemmCUDA(const std::vector<float>& a,
     state.Ensure(total);
 
     std::vector<float> result;
-    if (n >= 256) {
+    if (n >= 512) {
         std::thread alloc_thread([&]() { result.resize(total); });
         cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
         cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
@@ -162,8 +168,8 @@ std::vector<float> BlockGemmCUDA(const std::vector<float>& a,
             const dim3 grid(n / 128, n / 128);
             BlockGemmFastKernel<<<grid, block, 0, state.stream>>>(state.d_a, state.d_b, state.d_c, n);
         } else {
-            const dim3 block(16, 16);
-            const dim3 grid((n + 15) / 16, (n + 15) / 16);
+            const dim3 block(SMALL_TILE, SMALL_TILE);
+            const dim3 grid((n + SMALL_TILE - 1) / SMALL_TILE, (n + SMALL_TILE - 1) / SMALL_TILE);
             BlockGemmSmallKernel<<<grid, block, 0, state.stream>>>(state.d_a, state.d_b, state.d_c, n);
         }
         result.resize(total);
