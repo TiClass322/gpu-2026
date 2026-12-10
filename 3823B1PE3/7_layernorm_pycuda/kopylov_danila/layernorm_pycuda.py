@@ -103,6 +103,11 @@ _CACHE = {
     "d_gamma": None,
     "d_beta": None,
     "param_bytes": 0,
+    "streams": None,
+    "h_in": None,
+    "h_out": None,
+    "d_chunks": None,
+    "chunk_bytes": 0,
 }
 
 
@@ -121,6 +126,36 @@ def _as_f32_contiguous(x):
     return np.ascontiguousarray(x, dtype=np.float32)
 
 
+def _ensure_params(g_arr, b_arr):
+    param_bytes = g_arr.nbytes
+    if param_bytes > _CACHE["param_bytes"]:
+        if _CACHE["d_gamma"] is not None:
+            _CACHE["d_gamma"].free()
+        if _CACHE["d_beta"] is not None:
+            _CACHE["d_beta"].free()
+        _CACHE["d_gamma"] = cuda.mem_alloc(param_bytes)
+        _CACHE["d_beta"] = cuda.mem_alloc(param_bytes)
+        _CACHE["param_bytes"] = param_bytes
+    cuda.memcpy_htod(_CACHE["d_gamma"], g_arr)
+    cuda.memcpy_htod(_CACHE["d_beta"], b_arr)
+
+
+def _ensure_pipeline(chunk_elems):
+    chunk_bytes = chunk_elems * 4
+    if _CACHE["streams"] is None:
+        _CACHE["streams"] = [cuda.Stream(), cuda.Stream()]
+    if chunk_bytes > _CACHE["chunk_bytes"]:
+        if _CACHE["d_chunks"] is not None:
+            for d in _CACHE["d_chunks"]:
+                d.free()
+        _CACHE["h_in"] = [cuda.pagelocked_empty(chunk_elems, dtype=np.float32),
+                          cuda.pagelocked_empty(chunk_elems, dtype=np.float32)]
+        _CACHE["h_out"] = [cuda.pagelocked_empty(chunk_elems, dtype=np.float32),
+                           cuda.pagelocked_empty(chunk_elems, dtype=np.float32)]
+        _CACHE["d_chunks"] = [cuda.mem_alloc(chunk_bytes), cuda.mem_alloc(chunk_bytes)]
+        _CACHE["chunk_bytes"] = chunk_bytes
+
+
 def layernorm_pycuda(input, gamma, beta, row_size, eps=1e-5):
     arr = _as_f32_contiguous(input)
     orig_shape = arr.shape
@@ -133,6 +168,64 @@ def layernorm_pycuda(input, gamma, beta, row_size, eps=1e-5):
     row_count = arr.size // row_size
 
     _ensure_init()
+    _ensure_params(g_arr, b_arr)
+
+    if arr.nbytes >= 16 * 1024 * 1024 and row_count >= 256:
+        chunk_rows = max(1, min(row_count, (4 * 1024 * 1024) // row_size))
+        chunk_elems = chunk_rows * row_size
+        _ensure_pipeline(chunk_elems)
+
+        flat_in = arr.ravel()
+        out = np.empty(orig_shape, dtype=np.float32)
+        flat_out = out.ravel()
+
+        streams = _CACHE["streams"]
+        h_in = _CACHE["h_in"]
+        h_out = _CACHE["h_out"]
+        d_chunks = _CACHE["d_chunks"]
+        func = _CACHE["func"]
+
+        offsets = list(range(0, row_count, chunk_rows))
+        for idx, r0 in enumerate(offsets):
+            s = idx & 1
+            cur_rows = min(chunk_rows, row_count - r0)
+            cur_elems = cur_rows * row_size
+            e0 = r0 * row_size
+            e1 = e0 + cur_elems
+
+            if idx >= 2:
+                streams[s].synchronize()
+                pr0 = offsets[idx - 2]
+                p_rows = min(chunk_rows, row_count - pr0)
+                pe0 = pr0 * row_size
+                pe1 = pe0 + p_rows * row_size
+                np.copyto(flat_out[pe0:pe1], h_out[s][:p_rows * row_size])
+
+            np.copyto(h_in[s][:cur_elems], flat_in[e0:e1])
+            cuda.memcpy_htod_async(d_chunks[s], h_in[s][:cur_elems], stream=streams[s])
+            func(
+                d_chunks[s],
+                _CACHE["d_gamma"],
+                _CACHE["d_beta"],
+                np.int32(row_size),
+                np.float32(eps),
+                block=(256, 1, 1),
+                grid=(cur_rows, 1, 1),
+                stream=streams[s],
+            )
+            cuda.memcpy_dtoh_async(h_out[s][:cur_elems], d_chunks[s], stream=streams[s])
+
+        start_tail = max(0, len(offsets) - 2)
+        for idx in range(start_tail, len(offsets)):
+            s = idx & 1
+            streams[s].synchronize()
+            r0 = offsets[idx]
+            cur_rows = min(chunk_rows, row_count - r0)
+            e0 = r0 * row_size
+            e1 = e0 + cur_rows * row_size
+            np.copyto(flat_out[e0:e1], h_out[s][:cur_rows * row_size])
+
+        return out
 
     buf_bytes = arr.nbytes
     if buf_bytes > _CACHE["buf_bytes"]:
@@ -141,20 +234,7 @@ def layernorm_pycuda(input, gamma, beta, row_size, eps=1e-5):
         _CACHE["d_buf"] = cuda.mem_alloc(buf_bytes)
         _CACHE["buf_bytes"] = buf_bytes
 
-    param_bytes = g_arr.nbytes
-    if param_bytes > _CACHE["param_bytes"]:
-        if _CACHE["d_gamma"] is not None:
-            _CACHE["d_gamma"].free()
-        if _CACHE["d_beta"] is not None:
-            _CACHE["d_beta"].free()
-        _CACHE["d_gamma"] = cuda.mem_alloc(param_bytes)
-        _CACHE["d_beta"] = cuda.mem_alloc(param_bytes)
-        _CACHE["param_bytes"] = param_bytes
-
     cuda.memcpy_htod(_CACHE["d_buf"], arr)
-    cuda.memcpy_htod(_CACHE["d_gamma"], g_arr)
-    cuda.memcpy_htod(_CACHE["d_beta"], b_arr)
-
     _CACHE["func"](
         _CACHE["d_buf"],
         _CACHE["d_gamma"],
