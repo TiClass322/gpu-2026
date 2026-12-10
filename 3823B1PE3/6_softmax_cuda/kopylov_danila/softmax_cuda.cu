@@ -17,8 +17,8 @@ __device__ __forceinline__ void OnlineUpdate(float& m, float& s, float x) {
     }
 }
 
-__device__ __forceinline__ void WarpReduceOnline(float& m, float& s) {
-    for (int offset = 16; offset > 0; offset >>= 1) {
+__device__ __forceinline__ void WarpReduceOnline(float& m, float& s, int start_offset) {
+    for (int offset = start_offset; offset > 0; offset >>= 1) {
         const float om = __shfl_down_sync(0xffffffffu, m, offset);
         const float os = __shfl_down_sync(0xffffffffu, s, offset);
         const float nm = fmaxf(m, om);
@@ -30,8 +30,8 @@ __device__ __forceinline__ void WarpReduceOnline(float& m, float& s) {
 }
 
 __global__ void SoftmaxKernel(float* data, int row_size) {
-    __shared__ float smax[8];
-    __shared__ float ssum[8];
+    __shared__ float smax[16];
+    __shared__ float ssum[16];
 
     float* row = data + static_cast<size_t>(blockIdx.x) * row_size;
     const int tid = threadIdx.x;
@@ -57,7 +57,7 @@ __global__ void SoftmaxKernel(float* data, int row_size) {
         }
     }
 
-    WarpReduceOnline(local_max, local_sum);
+    WarpReduceOnline(local_max, local_sum, 16);
     if (lane == 0) {
         smax[warp] = local_max;
         ssum[warp] = local_sum;
@@ -65,9 +65,9 @@ __global__ void SoftmaxKernel(float* data, int row_size) {
     __syncthreads();
 
     if (warp == 0) {
-        float m = (lane < 8) ? smax[lane] : -FLT_MAX;
-        float s = (lane < 8) ? ssum[lane] : 0.0f;
-        WarpReduceOnline(m, s);
+        float m = (lane < 16) ? smax[lane] : -FLT_MAX;
+        float s = (lane < 16) ? ssum[lane] : 0.0f;
+        WarpReduceOnline(m, s, 8);
         if (lane == 0) {
             smax[0] = m;
             ssum[0] = s;
@@ -130,11 +130,11 @@ std::vector<float> SoftmaxCUDA(const std::vector<float>& input, int row_count) {
     if (n >= 65536) {
         std::thread alloc_thread([&]() { result.resize(n); });
         cudaMemcpyAsync(state.d_buf, input.data(), bytes, cudaMemcpyHostToDevice, state.stream);
-        SoftmaxKernel<<<row_count, 256, 0, state.stream>>>(state.d_buf, row_size);
+        SoftmaxKernel<<<row_count, 512, 0, state.stream>>>(state.d_buf, row_size);
         alloc_thread.join();
     } else {
         cudaMemcpyAsync(state.d_buf, input.data(), bytes, cudaMemcpyHostToDevice, state.stream);
-        SoftmaxKernel<<<row_count, 256, 0, state.stream>>>(state.d_buf, row_size);
+        SoftmaxKernel<<<row_count, 512, 0, state.stream>>>(state.d_buf, row_size);
         result.resize(n);
     }
 
