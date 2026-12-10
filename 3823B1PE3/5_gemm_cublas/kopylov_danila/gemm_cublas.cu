@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
+#include <thread>
 
 namespace {
 
@@ -47,15 +48,25 @@ std::vector<float> GemmCUBLAS(const std::vector<float>& a,
     const size_t bytes = total * sizeof(float);
     state.Ensure(total);
 
-    cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
-    cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
-
     const float alpha = 1.0f;
     const float beta = 0.0f;
-    cublasSgemm(state.handle, CUBLAS_OP_N, CUBLAS_OP_N,
-                n, n, n, &alpha, state.d_b, n, state.d_a, n, &beta, state.d_c, n);
 
-    std::vector<float> result(total);
+    std::vector<float> result;
+    if (n >= 256) {
+        std::thread alloc_thread([&]() { result.resize(total); });
+        cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        cublasSgemm(state.handle, CUBLAS_OP_N, CUBLAS_OP_N,
+                    n, n, n, &alpha, state.d_b, n, state.d_a, n, &beta, state.d_c, n);
+        alloc_thread.join();
+    } else {
+        cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        cublasSgemm(state.handle, CUBLAS_OP_N, CUBLAS_OP_N,
+                    n, n, n, &alpha, state.d_b, n, state.d_a, n, &beta, state.d_c, n);
+        result.resize(total);
+    }
+
     cudaMemcpyAsync(result.data(), state.d_c, bytes, cudaMemcpyDeviceToHost, state.stream);
     cudaStreamSynchronize(state.stream);
 
