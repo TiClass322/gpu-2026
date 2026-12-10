@@ -13,39 +13,35 @@ __global__ void NaiveGemmSmallKernel(const float* __restrict__ a,
                                      int n) {
     const int col = blockIdx.x * 16 + threadIdx.x;
     const int row = blockIdx.y * 16 + threadIdx.y;
-    if (row < n && col < n) {
-        float acc = 0.0f;
-        for (int k = 0; k < n; ++k) {
-            acc = fmaf(a[row * n + k], b[k * n + col], acc);
-        }
-        c[row * n + col] = acc;
+    if (row >= n || col >= n) {
+        return;
     }
+
+    float sum = 0.0f;
+    for (int k = 0; k < n; ++k) {
+        sum = fmaf(a[row * n + k], b[k * n + col], sum);
+    }
+    c[row * n + col] = sum;
 }
 
 __global__ void NaiveGemmFastKernel(const float* __restrict__ a,
                                     const float* __restrict__ b,
                                     float* __restrict__ c,
                                     int n) {
-    const int n4 = n >> 2;
-    const int col4 = blockIdx.x * 32 + threadIdx.x;
     const int row_base = (blockIdx.y * 8 + threadIdx.y) * 8;
+    const int col_base = (blockIdx.x * 32 + threadIdx.x) * 4;
 
-    const float4* a4 = reinterpret_cast<const float4*>(a);
-    const float4* b4 = reinterpret_cast<const float4*>(b);
-    float4* c4 = reinterpret_cast<float4*>(c);
-
-    float acc[8][4] = {};
+    float acc[8][4] = {{0.0f}};
 
     for (int k = 0; k < n; k += 4) {
-        const float4 b0 = b4[(k + 0) * n4 + col4];
-        const float4 b1 = b4[(k + 1) * n4 + col4];
-        const float4 b2 = b4[(k + 2) * n4 + col4];
-        const float4 b3 = b4[(k + 3) * n4 + col4];
-        const int k4 = k >> 2;
+        const float4 b0 = reinterpret_cast<const float4*>(&b[(k + 0) * n + col_base])[0];
+        const float4 b1 = reinterpret_cast<const float4*>(&b[(k + 1) * n + col_base])[0];
+        const float4 b2 = reinterpret_cast<const float4*>(&b[(k + 2) * n + col_base])[0];
+        const float4 b3 = reinterpret_cast<const float4*>(&b[(k + 3) * n + col_base])[0];
 
         #pragma unroll
         for (int r = 0; r < 8; ++r) {
-            const float4 av = a4[(row_base + r) * n4 + k4];
+            const float4 av = reinterpret_cast<const float4*>(&a[(row_base + r) * n + k])[0];
             acc[r][0] = fmaf(av.x, b0.x, acc[r][0]);
             acc[r][1] = fmaf(av.x, b0.y, acc[r][1]);
             acc[r][2] = fmaf(av.x, b0.z, acc[r][2]);
@@ -70,8 +66,8 @@ __global__ void NaiveGemmFastKernel(const float* __restrict__ a,
 
     #pragma unroll
     for (int r = 0; r < 8; ++r) {
-        c4[(row_base + r) * n4 + col4] =
-            make_float4(acc[r][0], acc[r][1], acc[r][2], acc[r][3]);
+        const float4 out_v = make_float4(acc[r][0], acc[r][1], acc[r][2], acc[r][3]);
+        reinterpret_cast<float4*>(&c[(row_base + r) * n + col_base])[0] = out_v;
     }
 }
 
@@ -114,7 +110,7 @@ std::vector<float> NaiveGemmCUDA(const std::vector<float>& a,
     state.Ensure(total);
 
     std::vector<float> result;
-    if (n >= 256) {
+    if (n >= 512) {
         std::thread alloc_thread([&]() { result.resize(total); });
         cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
         cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
