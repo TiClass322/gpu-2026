@@ -52,7 +52,7 @@ std::vector<float> GemmCUBLAS(const std::vector<float>& a,
     const float beta = 0.0f;
 
     std::vector<float> result;
-    if (n >= 256) {
+    if (n >= 512) {
         std::thread alloc_thread([&]() { result.resize(total); });
         cudaMemcpyAsync(state.d_a, a.data(), bytes, cudaMemcpyHostToDevice, state.stream);
         cudaMemcpyAsync(state.d_b, b.data(), bytes, cudaMemcpyHostToDevice, state.stream);
