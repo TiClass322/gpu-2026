@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cuda_runtime.h>
+#include <thread>
 
 namespace {
 
@@ -125,10 +126,18 @@ std::vector<float> SoftmaxCUDA(const std::vector<float>& input, int row_count) {
     const int row_size = static_cast<int>(n / static_cast<size_t>(row_count));
     state.Ensure(n);
 
-    cudaMemcpyAsync(state.d_buf, input.data(), bytes, cudaMemcpyHostToDevice, state.stream);
-    SoftmaxKernel<<<row_count, 256, 0, state.stream>>>(state.d_buf, row_size);
+    std::vector<float> result;
+    if (n >= 65536) {
+        std::thread alloc_thread([&]() { result.resize(n); });
+        cudaMemcpyAsync(state.d_buf, input.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        SoftmaxKernel<<<row_count, 256, 0, state.stream>>>(state.d_buf, row_size);
+        alloc_thread.join();
+    } else {
+        cudaMemcpyAsync(state.d_buf, input.data(), bytes, cudaMemcpyHostToDevice, state.stream);
+        SoftmaxKernel<<<row_count, 256, 0, state.stream>>>(state.d_buf, row_size);
+        result.resize(n);
+    }
 
-    std::vector<float> result(n);
     cudaMemcpyAsync(result.data(), state.d_buf, bytes, cudaMemcpyDeviceToHost, state.stream);
     cudaStreamSynchronize(state.stream);
 
