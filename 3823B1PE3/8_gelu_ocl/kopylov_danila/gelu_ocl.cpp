@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -101,9 +102,6 @@ std::vector<float> GeluOCL(const std::vector<float>& input, int platform) {
     const size_t bytes = n * sizeof(float);
     state.EnsureBuffer(bytes);
 
-    clEnqueueWriteBuffer(state.queue, state.d_buf, CL_FALSE, 0, bytes,
-                         input.data(), 0, nullptr, nullptr);
-
     const cl_uint n4 = static_cast<cl_uint>(n / 4);
     const cl_uint n_u = static_cast<cl_uint>(n);
     clSetKernelArg(state.kernel, 0, sizeof(cl_mem), &state.d_buf);
@@ -114,11 +112,25 @@ std::vector<float> GeluOCL(const std::vector<float>& input, int platform) {
     const size_t local_size = 256;
     const size_t n_work = std::max<size_t>(1, n4);
     const size_t global_size = ((n_work + local_size - 1) / local_size) * local_size;
-    clEnqueueNDRangeKernel(state.queue, state.kernel, 1, nullptr,
-                           &global_size, &local_size, 0, nullptr, nullptr);
-    clFlush(state.queue);
 
-    std::vector<float> result(n);
+    std::vector<float> result;
+    if (n >= 65536) {
+        std::thread alloc_thread([&]() { result.resize(n); });
+        clEnqueueWriteBuffer(state.queue, state.d_buf, CL_FALSE, 0, bytes,
+                             input.data(), 0, nullptr, nullptr);
+        clEnqueueNDRangeKernel(state.queue, state.kernel, 1, nullptr,
+                               &global_size, &local_size, 0, nullptr, nullptr);
+        clFlush(state.queue);
+        alloc_thread.join();
+    } else {
+        clEnqueueWriteBuffer(state.queue, state.d_buf, CL_FALSE, 0, bytes,
+                             input.data(), 0, nullptr, nullptr);
+        clEnqueueNDRangeKernel(state.queue, state.kernel, 1, nullptr,
+                               &global_size, &local_size, 0, nullptr, nullptr);
+        clFlush(state.queue);
+        result.resize(n);
+    }
+
     clEnqueueReadBuffer(state.queue, state.d_buf, CL_TRUE, 0, bytes,
                         result.data(), 0, nullptr, nullptr);
 
